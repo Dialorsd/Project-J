@@ -30,8 +30,7 @@ class JarvisApp : Application() {
 fun chatContext(ctx: Context, s: Settings): ChatContext {
     val plan = runCatching { PlannerStore.compactPromptSummary(ctx) }.getOrDefault("")
     val post = PostCall.block()
-    val extra = listOf(plan, post).filter { it.isNotBlank() }.joinToString("
-")
+    val extra = listOf(plan, post).filter { it.isNotBlank() }.joinToString("\n")
     return ChatContext(Store.loadTimers(), runCatching { DeviceCalendar.upcoming(ctx) }.getOrNull(), s.webSearch, extra)
 }
 
@@ -200,7 +199,7 @@ object Jarvis {
                         )
                     }
                     notes += if (uk) "Заплановано «${b.title}» на ${b.date} ${PlannerLogic.fmtMin(b.startMin)}-${PlannerLogic.fmtMin(b.endMin)}"
-                    else "Planned "${b.title}" on ${b.date} ${PlannerLogic.fmtMin(b.startMin)}-${PlannerLogic.fmtMin(b.endMin)}"
+                    else "Planned \"${b.title}\" on ${b.date} ${PlannerLogic.fmtMin(b.startMin)}-${PlannerLogic.fmtMin(b.endMin)}"
                 }
                 "plan_move_block" -> {
                     val startMin = PlannerLogic.parseHHMM(a.str("start"))
@@ -213,7 +212,7 @@ object Jarvis {
                         }
                         if (moved != null) {
                             notes += if (uk) "Перенесено «${moved.title}» на ${moved.date} ${PlannerLogic.fmtMin(moved.startMin)}"
-                            else "Moved "${moved.title}" to ${moved.date} ${PlannerLogic.fmtMin(moved.startMin)}"
+                            else "Moved \"${moved.title}\" to ${moved.date} ${PlannerLogic.fmtMin(moved.startMin)}"
                         } else {
                             fails += if (uk) "Не знайшов такий блок у плані, сер." else "I could not find a matching planned block, sir."
                         }
@@ -227,7 +226,7 @@ object Jarvis {
                         )
                     }
                     if (updated != null) {
-                        notes += if (uk) "Оновлено «${updated.title}»: ${updated.status}" else "Updated "${updated.title}": ${updated.status}"
+                        notes += if (uk) "Оновлено «${updated.title}»: ${updated.status}" else "Updated \"${updated.title}\": ${updated.status}"
                     } else {
                         fails += if (uk) "Не знайшов такий блок у плані, сер." else "I could not find a matching planned block, sir."
                     }
