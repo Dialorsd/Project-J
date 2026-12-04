@@ -204,6 +204,7 @@ class LiveService : Service() {
             LiveSession.handsFree.value = hf
             LiveSession.interpreterOn.value = interp
             if (interp) { LiveSession.heard.value = ""; LiveSession.translated.value = "" }
+            WakeWordService.pausedForSession = true
             LiveSession.running.value = true
             LiveSession.muted.value = false
             HeadsetButton.refresh(this)
@@ -245,6 +246,7 @@ class LiveService : Service() {
         LiveSession.interpreterOn.value = false
         LiveSession.handsFree.value = false
         LiveSession.status.value = ""
+        WakeWordService.pausedForSession = false
         HeadsetButton.refresh(this)
         super.onDestroy()
     }
@@ -686,7 +688,7 @@ ${Brain.abilityRules()}"""
         var sending = true
         // v5 quota saver: hybrid VAD (docs: live-api/capabilities). The on-device gate streams only his speech
         // (with 300 ms pre-roll) and sends audioStreamEnd when he stops; Google's own VAD still decides the turns.
-        val gate = VoiceGate(rate, sensitivity = s.liveGateSensitivity)
+        val gate = VoiceGate(rate, sensitivity = s.liveGateSensitivity, echoExtraDb = s.calibEchoExtraDb.toDouble())
         val gateOn = s.liveQuotaSaver
         var streaming = false
         var sentBytes = 0L
@@ -720,6 +722,7 @@ ${Brain.abilityRules()}"""
                 } else {
                     gate.echoMode = speaking
                     val out = gate.process(buf, n)
+                    Store.setVoiceActivity(VoiceCalibLogic.dbToMeter(out.db), gate.isOpen)
                     if (out.event == VoiceGate.Event.OPENED) {
                         lastActivity = System.currentTimeMillis()
                         if (speaking) {
@@ -890,6 +893,35 @@ object LiveTools {
                 "confirmed" to JSONObject().put("type", "BOOLEAN").put("description", "True only after the user said yes")), listOf("cmd")))
         f.put(fn("day_summary", "What happened today (timers, tasks, PC messages, watchers), what is still running, open items, tomorrow's events and weather.",
             emptyMap(), emptyList()))
+        // ---- v5: planner, progress, brain-dump, media ----
+        f.put(fn("plan_get_free_slots", "Find free time slots on a date by merging Google Calendar and planned blocks.",
+            mapOf("date" to str("YYYY-MM-DD, 'today', or 'tomorrow'"), "min_minutes" to int("Minimum slot length in minutes (default 30)")), emptyList()))
+        f.put(fn("plan_add_block", "Schedule a training, study, meeting, or habit block in the user's plan.",
+            mapOf("title" to str("Block title"), "category" to str("training, study, meeting, habit, or other"),
+                "date" to str("YYYY-MM-DD, 'today', or 'tomorrow'"), "start" to str("Start time HH:MM"),
+                "duration_minutes" to int("Length in minutes, default 60"),
+                "sync_calendar" to JSONObject().put("type", "BOOLEAN").put("description", "Also add to Google Calendar"),
+                "remind" to JSONObject().put("type", "BOOLEAN").put("description", "Also set a reminder call at start time")),
+            listOf("title", "start")))
+        f.put(fn("plan_move_block", "Move an existing planned block to a new time or date.",
+            mapOf("match" to str("Title or category of the block to move"), "date" to str("Optional new date YYYY-MM-DD, today, or tomorrow"),
+                "start" to str("New start time HH:MM"), "duration_minutes" to int("Optional new duration in minutes")),
+            listOf("match", "start")))
+        f.put(fn("plan_set_status", "Mark a planned block as DONE, PARTIAL, or SKIPPED and optionally log metrics/duration.",
+            mapOf("match" to str("Title or category of the block"), "status" to str("DONE, PARTIAL, or SKIPPED"),
+                "actual_minutes" to int("Actual minutes spent (optional)"), "metric" to str("Optional progress note, e.g. '4 sets' or '25 pages'")),
+            listOf("match", "status")))
+        f.put(fn("goal_add", "Add a recurring weekly goal (e.g. strength training 4x/week, study 5x/week).",
+            mapOf("title" to str("Goal title"), "category" to str("training, study, meeting, habit, or other"),
+                "target_per_week" to int("Sessions per week"), "duration_minutes" to int("Minutes per session"),
+                "preferred_window" to str("morning, afternoon, evening, or any")),
+            listOf("title", "target_per_week")))
+        f.put(fn("progress_summary", "Get the user's 7-day progress stats, streaks, category hours, and coaching patterns.",
+            emptyMap(), emptyList()))
+        f.put(fn("brain_dump", "Save a quick voice thought or idea with a tag.",
+            mapOf("text" to str("The thought or idea"), "tag" to str("idea, training, study, or thought")), listOf("text")))
+        f.put(fn("media_control", "Control YouTube Music / media playback on the phone.",
+            mapOf("action" to str("play, pause, next, prev, vol_up, vol_down, or mute")), listOf("action")))
         if (s.webSearch && !s.liveGrounding) {
             f.put(fn("web_search", "Look up current information on the web (news, weather, prices, opening hours, recent facts).",
                 mapOf("query" to str("Search query")), listOf("query")))
@@ -1015,9 +1047,11 @@ object LiveSetup {
         if (system != null) setup.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
         if (tools != null) setup.put("tools", tools)
         // Small context window: every turn re-reads the whole context (audio is ~25 tokens a second).
+        val trig = if (s.tokenSaver) Defaults.LIVE_SAVER_TRIGGER_TOKENS else Defaults.LIVE_TRIGGER_TOKENS
+        val targ = if (s.tokenSaver) Defaults.LIVE_SAVER_TARGET_TOKENS else Defaults.LIVE_TARGET_TOKENS
         val compression = if (plain) JSONObject().put("slidingWindow", JSONObject())
-            else JSONObject().put("triggerTokens", Defaults.LIVE_TRIGGER_TOKENS)
-                .put("slidingWindow", JSONObject().put("targetTokens", Defaults.LIVE_TARGET_TOKENS))
+            else JSONObject().put("triggerTokens", trig)
+                .put("slidingWindow", JSONObject().put("targetTokens", targ))
         setup
             .put("inputAudioTranscription", JSONObject())
             .put("outputAudioTranscription", JSONObject())

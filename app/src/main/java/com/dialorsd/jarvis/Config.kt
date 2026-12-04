@@ -50,6 +50,9 @@ object Defaults {
     const val GROQ_TERMS_URL = "https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english"
 
     const val HISTORY_TURNS = 12
+    const val HISTORY_TURNS_SAVER = 6
+    const val LIVE_SAVER_TRIGGER_TOKENS = 8000
+    const val LIVE_SAVER_TARGET_TOKENS = 3500
 
     // Gemini Live API (realtime voice). Both models are listed as free of charge on the free tier
     // (ai.google.dev/gemini-api/docs/pricing, checked 2026-11-12). 3.8 Live is the current default;
@@ -258,9 +261,9 @@ class Settings(context: Context) {
     var groqVoiceModel: String
         get() = p.getString("groq_voice_model", null)?.takeIf { it.isNotBlank() } ?: Defaults.GROQ_VOICE_MODEL
         set(v) = p.edit().putString("groq_voice_model", v.trim()).apply()
-    /** Let him be interrupted in Groq voice mode (off by default: the speaker is not echo-cancelled there). */
+    /** Let him be interrupted in Groq voice mode (on by default with communication-mode AEC + calibration). */
     var hfBargeIn: Boolean
-        get() = p.getBoolean("hf_barge_in", false)
+        get() = p.getBoolean("hf_barge_in", true)
         set(v) = p.edit().putBoolean("hf_barge_in", v).apply()
     /** Set when Groq asked for a one-time acceptance of the TTS model's terms; shown in Settings. */
     var groqTtsTerms: String
@@ -429,6 +432,39 @@ class Settings(context: Context) {
     var wrapCall: Boolean
         get() = p.getBoolean("wrap_call", false)
         set(v) = p.edit().putBoolean("wrap_call", v).apply()
+
+    // ---- v5 modernization: voice calibration, wake word, token saver, local router, weekly coaching ----
+    var calibDone: Boolean
+        get() = p.getBoolean("calib_done", false)
+        set(v) = p.edit().putBoolean("calib_done", v).apply()
+    var calibRoomDb: Float
+        get() = p.getFloat("calib_room_db", -60f)
+        set(v) = p.edit().putFloat("calib_room_db", v).apply()
+    var calibVoiceDb: Float
+        get() = p.getFloat("calib_voice_db", -24f)
+        set(v) = p.edit().putFloat("calib_voice_db", v).apply()
+    var calibEchoExtraDb: Float
+        get() = p.getFloat("calib_echo_extra_db", 10f)
+        set(v) = p.edit().putFloat("calib_echo_extra_db", v.coerceIn(4f, 20f)).apply()
+    var wakeWordOn: Boolean
+        get() = p.getBoolean("wake_word_on", false)
+        set(v) = p.edit().putBoolean("wake_word_on", v).apply()
+    var tokenSaver: Boolean
+        get() = p.getBoolean("token_saver", true)
+        set(v) = p.edit().putBoolean("token_saver", v).apply()
+    var localRouterOn: Boolean
+        get() = p.getBoolean("local_router_on", true)
+        set(v) = p.edit().putBoolean("local_router_on", v).apply()
+    var weeklyCoachOn: Boolean
+        get() = p.getBoolean("weekly_coach_on", true)
+        set(v) = p.edit().putBoolean("weekly_coach_on", v).apply()
+    /** Minutes after midnight on Sunday (default 20:00). */
+    var weeklyCoachTime: Int
+        get() = p.getInt("weekly_coach_time", 20 * 60)
+        set(v) = p.edit().putInt("weekly_coach_time", v.coerceIn(0, 24 * 60 - 1)).apply()
+    var weeklyCoachCall: Boolean
+        get() = p.getBoolean("weekly_coach_call", false)
+        set(v) = p.edit().putBoolean("weekly_coach_call", v).apply()
 }
 
 fun newTopic(): String {

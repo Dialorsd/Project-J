@@ -15,7 +15,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = runNumber
-        versionName = "4.0.$runNumber"
+        versionName = "5.0.$runNumber"
     }
 
     // Two editions with the SAME applicationId and signing key (install either over the other):
@@ -37,9 +37,9 @@ android {
         // Fixed keystore committed to this private repo so every build can update the previous one.
         create("jarvis") {
             storeFile = rootProject.file("keystore/jarvis.jks")
-            storePassword = "jarvis-sideload"
-            keyAlias = "jarvis"
-            keyPassword = "jarvis-sideload"
+            storePassword = System.getenv("JARVIS_KEYSTORE_PASS") ?: "jarvis-sideload"
+            keyAlias = System.getenv("JARVIS_KEY_ALIAS") ?: "jarvis"
+            keyPassword = System.getenv("JARVIS_KEY_PASS") ?: "jarvis-sideload"
         }
     }
 

@@ -184,12 +184,12 @@ object Whisper {
 
 /** Cuts single utterances out of a continuous 16 kHz mono PCM stream with [VoiceGate]. */
 class UtteranceCutter(rate: Int = 16000, sensitivity: Float = 0.5f, private val maxMs: Int = 30_000,
-                      private val minSpeechMs: Int = 300) {
+                      private val minSpeechMs: Int = 300, echoExtraDb: Double = 10.0) {
     class Utterance(val pcm: ByteArray, val speechMs: Int, val peakDb: Double, val forced: Boolean)
     /** [opened]: the gate just opened; [utterance]: a finished one; [tooShort]: a noise burst was dropped. */
-    class Result(val opened: Boolean, val utterance: Utterance?, val tooShort: Boolean)
+    class Result(val opened: Boolean, val utterance: Utterance?, val tooShort: Boolean, val db: Double = -120.0)
 
-    private val gate = VoiceGate(rate, sensitivity = sensitivity)
+    private val gate = VoiceGate(rate, sensitivity = sensitivity, echoExtraDb = echoExtraDb)
     private val sampleRate = rate
     private var buf = ByteArrayOutputStream()
     private var speechMs = 0.0
@@ -213,7 +213,7 @@ class UtteranceCutter(rate: Int = 16000, sensitivity: Float = 0.5f, private val 
             opened = true
             buf = ByteArrayOutputStream(); speechMs = 0.0; peak = -120.0
         }
-        val send = out.send ?: return Result(false, null, false)
+        val send = out.send ?: return Result(false, null, false, out.db)
         buf.write(send)
         if (out.speech) {
             speechMs += ((len - len % 2) / 2) * 1000.0 / sampleRate.coerceAtLeast(1)
@@ -225,9 +225,9 @@ class UtteranceCutter(rate: Int = 16000, sensitivity: Float = 0.5f, private val 
             val u = Utterance(buf.toByteArray(), speechMs.toInt(), peak, forced = !closed)
             buf = ByteArrayOutputStream(); speechMs = 0.0; peak = -120.0
             if (!closed) gate.reset()
-            return if (u.speechMs < minSpeechMs) Result(opened, null, true) else Result(opened, u, false)
+            return if (u.speechMs < minSpeechMs) Result(opened, null, true, out.db) else Result(opened, u, false, out.db)
         }
-        return Result(opened, null, false)
+        return Result(opened, null, false, out.db)
     }
 }
 

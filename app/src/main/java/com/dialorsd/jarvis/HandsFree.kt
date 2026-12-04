@@ -273,6 +273,13 @@ class HandsFreeEngine(private val ctx: Context, private val announce: String?, p
         status("thinking")
         Jarvis.scope.launch {
             val uk = hasCyrillic(text)
+            val local = withContext(Dispatchers.IO) { LocalRouter.tryHandle(ctx, text) }
+            if (local != null) {
+                if (ended) return@launch
+                Store.addMessage("jarvis", local)
+                if (myTurn == turn) speakThenListen(local, myTurn)
+                return@launch
+            }
             val reply = try {
                 withContext(Dispatchers.IO) {
                     Brain.chat(s, history, text, chatContext(ctx, s), image = null, preferGroq = groqMode || s.handsFreePreferGroq,
@@ -302,7 +309,7 @@ class HandsFreeEngine(private val ctx: Context, private val announce: String?, p
         Jarvis.scope.launch {
             try {
                 if (!muted) {
-                    Voice.speak(ctx, text, allowGemini = geminiVoice, groqFirst = groqMode)
+                    Voice.speak(ctx, text, allowGemini = geminiVoice, groqFirst = groqMode, communicationMode = groqMode && s.hfBargeIn)
                     if (geminiVoice && Voice.lastGeminiQuota) {
                         geminiVoice = false
                         Store.addMessage("note", "Gemini voice is out of quota; hands-free continues with the phone voice.")
@@ -361,7 +368,9 @@ class HandsFreeEngine(private val ctx: Context, private val announce: String?, p
         runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(rec.audioSessionId)?.let { it.enabled = true; effects += it } }
         runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(rec.audioSessionId)?.let { it.enabled = true; effects += it } }
         runCatching { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(rec.audioSessionId)?.let { it.enabled = true; effects += it } }
-        val cutter = UtteranceCutter(rate, sensitivity = s.liveGateSensitivity)
+        val prevMode = am?.mode ?: AudioManager.MODE_NORMAL
+        if (s.hfBargeIn) runCatching { am?.mode = AudioManager.MODE_IN_COMMUNICATION }
+        val cutter = UtteranceCutter(rate, sensitivity = s.liveGateSensitivity, echoExtraDb = s.calibEchoExtraDb.toDouble())
         val buf = ByteArray(chunk)
         try {
             rec.startRecording()
@@ -379,6 +388,7 @@ class HandsFreeEngine(private val ctx: Context, private val announce: String?, p
                 if (muted || now < ignoreUntil || (talking && !s.hfBargeIn)) { cutter.reset(); continue }
                 cutter.echoMode = talking
                 val res = cutter.feed(buf, n)
+                Store.setVoiceActivity(VoiceCalibLogic.dbToMeter(res.db), cutter.isOpen)
                 if (res.opened) {
                     lastHeard = now
                     if (talking) { // barge-in: he stops, the user's words are captured
@@ -394,6 +404,8 @@ class HandsFreeEngine(private val ctx: Context, private val announce: String?, p
         } catch (e: Exception) {
             if (!ended && token === capToken) Store.runOnMain { whisperUnavailable("microphone error: ${e.message}") }
         } finally {
+            if (s.hfBargeIn) runCatching { am?.mode = prevMode }
+            Store.setVoiceActivity(0f, false)
             runCatching { rec.stop() }
             effects.forEach { runCatching { it.release() } }
             rec.release()

@@ -138,6 +138,12 @@ class CallActivity : ComponentActivity() {
                 val text = withContext(Dispatchers.IO) { Wrap.summaryText(applicationContext, uk) }
                 Store.setOrb(OrbState.IDLE)
                 text
+            } else if (call.kind == "weekly") {
+                Store.setOrb(OrbState.THINKING)
+                caption.value = if (uk) "Готую тижневий огляд…" else "Preparing your weekly coaching…"
+                val text = withContext(Dispatchers.IO) { WeeklyCoach.coachingText(applicationContext, uk) }
+                Store.setOrb(OrbState.IDLE)
+                text
             } else if (call.kind == "test") {
                 if (uk) "Тестовий дзвінок, сер. Якщо ви мене чуєте, дзвінки працюють." else "A test call, sir. If you can hear me, calls are working."
             } else call.line.ifBlank {

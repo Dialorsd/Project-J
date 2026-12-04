@@ -135,8 +135,11 @@ class BootReceiver : BroadcastReceiver() {
         runCatching { Proactive.scheduleEvents(context) }
         runCatching { Proactive.scheduleBatteryCheck(context) }
         runCatching { Wrap.schedule(context) } // v4 (watchers are WorkManager jobs, which survive reboots by themselves)
-        if ((intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) && Settings(context).pcLink) {
-            PcLinkService.start(context)
+        runCatching { WeeklyCoach.schedule(context) }
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            val s = Settings(context)
+            if (s.pcLink) PcLinkService.start(context)
+            if (s.wakeWordOn) WakeWordService.start(context)
         }
     }
 }

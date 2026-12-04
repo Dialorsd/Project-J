@@ -121,6 +121,23 @@
             android:name=".WrapReceiver"
             android:exported="false" />
 
+        <!-- v5: Sunday weekly coaching alarm -->
+        <receiver
+            android:name=".WeeklyCoachReceiver"
+            android:exported="false" />
+
+        <!-- v5: Default Digital Assistant entry point (long-press power/home or corner swipe -> instant listening) -->
+        <activity
+            android:name=".AssistActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- v4: the camera app writes the photo into our cache through this provider (no storage permission) -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -172,6 +189,11 @@
 
         <service
             android:name=".LiveService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <service
+            android:name=".WakeWordService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
 

@@ -106,6 +106,7 @@ object Caller {
         "pc" -> "PC: ${call.label}"
         "morning" -> "Morning briefing"
         "wrap" -> "Evening wrap-up"
+        "weekly" -> "Weekly coaching"
         "watch" -> "Watcher: ${call.label}"
         "test" -> "Test call"
         else -> (if (call.attempt > 0) "Reminder (again): " else "Timer finished: ") + call.label
@@ -153,6 +154,7 @@ object Caller {
         when (call.kind) {
             "morning" -> Morning.deliverAsNotification(ctx)
             "wrap" -> Wrap.deliverAsNotification(ctx)
+            "weekly" -> WeeklyCoach.deliverAsNotification(ctx)
             else -> {
                 val isTask = call.kind == "task"
                 val what = if (declined) (if (uk) "Ви відхилили дзвінок" else "Call declined") else (if (uk) "Пропущений дзвінок" else "Missed call")

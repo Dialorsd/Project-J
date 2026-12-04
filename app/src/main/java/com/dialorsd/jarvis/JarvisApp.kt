@@ -13,6 +13,7 @@ class JarvisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+        PlannerStore.init(this)
         Memories.load(this)
         Notes.load(this)
         Notifs.load(this)
@@ -20,13 +21,19 @@ class JarvisApp : Application() {
         Caller.createChannels(this)
         val s = Settings(this)
         if (s.pcLink) PcLinkService.start(this)
+        if (s.wakeWordOn) WakeWordService.start(this)
         Proactive.registerBatteryReceiver(this)
     }
 }
 
 /** Builds the chat context from device state. Blocking (calendar query): call off the main thread. */
-fun chatContext(ctx: Context, s: Settings): ChatContext =
-    ChatContext(Store.loadTimers(), runCatching { DeviceCalendar.upcoming(ctx) }.getOrNull(), s.webSearch, PostCall.block())
+fun chatContext(ctx: Context, s: Settings): ChatContext {
+    val plan = runCatching { PlannerStore.compactPromptSummary(ctx) }.getOrDefault("")
+    val post = PostCall.block()
+    val extra = listOf(plan, post).filter { it.isNotBlank() }.joinToString("
+")
+    return ChatContext(Store.loadTimers(), runCatching { DeviceCalendar.upcoming(ctx) }.getOrNull(), s.webSearch, extra)
+}
 
 /** Conversation flow: user text -> brain -> actions -> speech. Survives the activity being closed. */
 object Jarvis {
@@ -57,6 +64,15 @@ object Jarvis {
         scope.launch {
             val s = Settings(ctx)
             val uk = hasCyrillic(clean)
+            if (img == null) {
+                val local = withContext(Dispatchers.IO) { LocalRouter.tryHandle(ctx, clean) }
+                if (local != null) {
+                    Store.addMessage("jarvis", local)
+                    Store.setOrb(OrbState.IDLE)
+                    if (!LiveSession.active) Voice.speak(ctx, local) else Store.setOrb(OrbState.LISTENING)
+                    return@launch
+                }
+            }
             val reply = try {
                 withContext(Dispatchers.IO) {
                     Brain.chat(s, history, clean, chatContext(ctx, s), img?.jpeg) { a -> runBlocking { Info.run(ctx, a, uk) } }
@@ -167,6 +183,84 @@ object Jarvis {
                     val gone = withContext(Dispatchers.IO) { Watchers.removeByMatch(ctx, a.str("match").ifBlank { a.label }) }
                     notes += if (uk) "Видалено спостерігачів: ${gone.size}" else "Removed ${gone.size} watcher(s)"
                 }
+                // ---- v5: planner, progress, brain-dump, media ----
+                "plan_add_block" -> {
+                    val startMin = PlannerLogic.parseHHMM(a.str("start")) ?: (9 * 60)
+                    val dur = a.raw.optInt("duration_minutes", 60).let { if (it <= 0) 60 else it }
+                    val b = withContext(Dispatchers.IO) {
+                        PlannerStore.addBlock(
+                            ctx = ctx,
+                            date = a.str("date").ifBlank { "today" },
+                            startMin = startMin,
+                            endMin = startMin + dur,
+                            title = a.str("title").ifBlank { a.label },
+                            category = a.str("category").ifBlank { PlanCategory.OTHER },
+                            syncCalendar = a.raw.optBoolean("sync_calendar", true),
+                            remind = a.raw.optBoolean("remind", true),
+                        )
+                    }
+                    notes += if (uk) "Заплановано «${b.title}» на ${b.date} ${PlannerLogic.fmtMin(b.startMin)}-${PlannerLogic.fmtMin(b.endMin)}"
+                    else "Planned "${b.title}" on ${b.date} ${PlannerLogic.fmtMin(b.startMin)}-${PlannerLogic.fmtMin(b.endMin)}"
+                }
+                "plan_move_block" -> {
+                    val startMin = PlannerLogic.parseHHMM(a.str("start"))
+                    val dur = a.raw.optInt("duration_minutes", 0).takeIf { it > 0 }
+                    if (startMin == null) {
+                        fails += if (uk) "Не вдалося розпізнати новий час, сер." else "Could not parse the new start time, sir."
+                    } else {
+                        val moved = withContext(Dispatchers.IO) {
+                            PlannerStore.moveBlock(ctx, a.str("match").ifBlank { a.label }, a.str("date").ifBlank { null }, startMin, dur)
+                        }
+                        if (moved != null) {
+                            notes += if (uk) "Перенесено «${moved.title}» на ${moved.date} ${PlannerLogic.fmtMin(moved.startMin)}"
+                            else "Moved "${moved.title}" to ${moved.date} ${PlannerLogic.fmtMin(moved.startMin)}"
+                        } else {
+                            fails += if (uk) "Не знайшов такий блок у плані, сер." else "I could not find a matching planned block, sir."
+                        }
+                    }
+                }
+                "plan_set_status" -> {
+                    val updated = withContext(Dispatchers.IO) {
+                        PlannerStore.setStatusByMatch(
+                            ctx, a.str("match").ifBlank { a.label }, a.str("status"),
+                            a.raw.optInt("actual_minutes", 0), a.str("metric")
+                        )
+                    }
+                    if (updated != null) {
+                        notes += if (uk) "Оновлено «${updated.title}»: ${updated.status}" else "Updated "${updated.title}": ${updated.status}"
+                    } else {
+                        fails += if (uk) "Не знайшов такий блок у плані, сер." else "I could not find a matching planned block, sir."
+                    }
+                }
+                "goal_add" -> {
+                    val g = withContext(Dispatchers.IO) {
+                        PlannerStore.addGoal(
+                            ctx, a.str("title").ifBlank { a.label }, a.str("category"),
+                            a.raw.optInt("target_per_week", 3).let { if (it <= 0) 3 else it },
+                            a.raw.optInt("duration_minutes", 60).let { if (it <= 0) 60 else it },
+                            a.str("preferred_window").ifBlank { "any" }
+                        )
+                    }
+                    notes += if (uk) "Ціль збережено: ${g.title} (${g.targetPerWeek}x/тиж)" else "Goal saved: ${g.title} (${g.targetPerWeek}x/wk)"
+                }
+                "brain_dump" -> a.str("text").takeIf { it.isNotBlank() }?.let { txt ->
+                    val d = withContext(Dispatchers.IO) { PlannerStore.addBrainDump(ctx, a.str("tag").ifBlank { "thought" }, txt) }
+                    notes += if (uk) "Швидка думка збережена [${d.tag}]" else "Brain dump saved [${d.tag}]"
+                }
+                "media_control" -> {
+                    val act = when (a.str("action").lowercase()) {
+                        "play" -> LocalCommand.MediaAction.PLAY
+                        "pause" -> LocalCommand.MediaAction.PAUSE
+                        "next" -> LocalCommand.MediaAction.NEXT
+                        "prev", "previous" -> LocalCommand.MediaAction.PREV
+                        "vol_up" -> LocalCommand.MediaAction.VOL_UP
+                        "vol_down" -> LocalCommand.MediaAction.VOL_DOWN
+                        "mute" -> LocalCommand.MediaAction.MUTE
+                        else -> LocalCommand.MediaAction.PLAY_PAUSE
+                    }
+                    LocalRouter.executeMedia(ctx, act)
+                    notes += if (uk) "Медіа: ${act.name.lowercase()}" else "Media: ${act.name.lowercase()}"
+                }
             }
         }
         return notes.joinToString(". ") to fails.joinToString(" ")
@@ -181,6 +275,14 @@ object Info {
         "watch_list" -> withContext(Dispatchers.IO) { Watchers.forPrompt(ctx) }
         "day_summary" -> withContext(Dispatchers.IO) { Wrap.facts(ctx) }
         "pc_command" -> PcRemote.command(ctx, a.str("cmd"), a.str("name"), a.str("arg"), a.raw.optBoolean("confirmed", false))
+        "plan_get_free_slots" -> withContext(Dispatchers.IO) {
+            val d = a.str("date").ifBlank { "today" }
+            val min = a.raw.optInt("min_minutes", 30).let { if (it <= 0) 30 else it }
+            val slots = PlannerStore.freeSlotsForDate(ctx, d, min)
+            if (slots.isEmpty()) "No free slots of at least $min minutes on $d."
+            else "Free slots on ${PlannerStore.normalizeDate(d)}: " + slots.joinToString(", ") { it.format() }
+        }
+        "progress_summary" -> withContext(Dispatchers.IO) { PlannerStore.weeklyFacts(ctx) }
         else -> null
     }
 }

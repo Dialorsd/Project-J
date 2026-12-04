@@ -97,16 +97,16 @@ internal fun NumberField(value: String, onChange: (String) -> Unit, label: Strin
 }
 
 @Composable
-fun SettingsScreen(settings: Settings, resumeTick: Int, close: () -> Unit) {
+fun SettingsScreen(settings: Settings, resumeTick: Int, close: () -> Unit, openCalibration: () -> Unit = {}) {
     var showMemory by remember { mutableStateOf(false) }
     if (showMemory) MemoryScreen { showMemory = false }
-    else SettingsMain(settings, resumeTick, close) { showMemory = true }
+    else SettingsMain(settings, resumeTick, close, { showMemory = true }, openCalibration)
 }
 
 private val DAY_NAMES = listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
 
 @Composable
-private fun SettingsMain(settings: Settings, resumeTick: Int, close: () -> Unit, openMemory: () -> Unit) {
+private fun SettingsMain(settings: Settings, resumeTick: Int, close: () -> Unit, openMemory: () -> Unit, openCalibration: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var openSections by remember { mutableStateOf(if (settings.geminiKey.isBlank()) setOf("KEYS") else emptySet()) }
@@ -542,9 +542,17 @@ private fun SettingsMain(settings: Settings, resumeTick: Int, close: () -> Unit,
             PcRemoteSection(settings)
         }
 
+        // ---------------------------------------------------------------- v5 WAKE WORD & CALIBRATION
+        SectionHeader("WAKE WORD, CALIBRATION & TOKENS", isOpen("WAKE")) { toggle("WAKE") }
+        if (isOpen("WAKE")) WakeAndCalibSection(settings, openCalibration)
+
         // ---------------------------------------------------------------- v4 DAILY WRAP-UP
         SectionHeader("DAILY WRAP-UP", isOpen("WRAP")) { toggle("WRAP") }
         if (isOpen("WRAP")) WrapSection(settings)
+
+        // ---------------------------------------------------------------- v5 WEEKLY COACHING
+        SectionHeader("WEEKLY COACHING (SUNDAY)", isOpen("COACH")) { toggle("COACH") }
+        if (isOpen("COACH")) WeeklyCoachSection(settings)
 
         // ---------------------------------------------------------------- v4 BATTERY
         SectionHeader("BATTERY (SAMSUNG)", isOpen("BATT")) { toggle("BATT") }

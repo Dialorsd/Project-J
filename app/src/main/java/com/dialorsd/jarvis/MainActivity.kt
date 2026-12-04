@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
         HeadsetButton.refresh(this)
         // Cheap re-arming of v3 alarms (calendar may have changed while we were away).
         val app = applicationContext
-        Thread { runCatching { Proactive.scheduleEvents(app) }; runCatching { Morning.schedule(app) }; runCatching { Wrap.schedule(app) } }.start()
+        Thread { runCatching { Proactive.scheduleEvents(app) }; runCatching { Morning.schedule(app) }; runCatching { Wrap.schedule(app) }; runCatching { WeeklyCoach.schedule(app) } }.start()
     }
 
     override fun onPause() {
@@ -151,13 +151,15 @@ private fun Root(resumeTick: Int) {
     var showSettings by remember { mutableStateOf(settings.geminiKey.isBlank()) }
     var showNotes by remember { mutableStateOf(false) }
     var showInterp by remember { mutableStateOf(false) }
+    var showCalib by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = Bg) {
         Box(Modifier.safeDrawingPadding()) {
             when {
-                showSettings -> SettingsScreen(settings, resumeTick) { showSettings = false }
+                showCalib -> VoiceCalibrationScreen(settings) { showCalib = false }
+                showSettings -> SettingsScreen(settings, resumeTick, { showSettings = false }) { showCalib = true }
                 showNotes -> NotesScreen { showNotes = false }
                 showInterp -> InterpreterScreen(settings) { showInterp = false }
-                else -> MainScreen(settings, resumeTick, { showSettings = true }, { showNotes = true }, { showInterp = true })
+                else -> MainScreen(settings, resumeTick, { showSettings = true }, { showNotes = true }, { showInterp = true }) { showCalib = true }
             }
         }
     }
@@ -166,10 +168,13 @@ private fun Root(resumeTick: Int) {
 // ---------------------------------------------------------------- main screen
 
 @Composable
-private fun MainScreen(settings: Settings, resumeTick: Int, openSettings: () -> Unit, openNotes: () -> Unit, openInterp: () -> Unit) {
+private fun MainScreen(settings: Settings, resumeTick: Int, openSettings: () -> Unit, openNotes: () -> Unit, openInterp: () -> Unit, openCalib: () -> Unit) {
     val ctx = LocalContext.current
     val orb by Store.orb
+    val gateOpen by Store.gateOpen
+    val wakeRunning by WakeWordService.running
     val partial by Store.partialSpeech
+    var activeTab by remember { mutableIntStateOf(0) } // 0=JARVIS, 1=PLAN, 2=PROGRESS
     var input by remember { mutableStateOf("") }
     var lang by remember { mutableStateOf(settings.speechLang) }
     val listState = rememberLazyListState()
@@ -258,17 +263,42 @@ private fun MainScreen(settings: Settings, resumeTick: Int, openSettings: () -> 
             TextButton(onClick = openSettings) { Text("SETTINGS", color = Dim, fontFamily = FontFamily.Monospace) }
         }
 
+        // Top tab bar: JARVIS | PLAN | PROGRESS
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = activeTab == 0, onClick = { activeTab = 0 }, label = { Text("JARVIS", fontFamily = FontFamily.Monospace, fontSize = 11.sp) })
+            FilterChip(selected = activeTab == 1, onClick = { activeTab = 1 }, label = { Text("PLAN", fontFamily = FontFamily.Monospace, fontSize = 11.sp) })
+            FilterChip(selected = activeTab == 2, onClick = { activeTab = 2 }, label = { Text("PROGRESS", fontFamily = FontFamily.Monospace, fontSize = 11.sp) })
+            Spacer(Modifier.weight(1f))
+            if (!settings.calibDone) {
+                TextButton(onClick = openCalib) { Text("CALIBRATE", color = Color(0xFFFFC48A), fontFamily = FontFamily.Monospace, fontSize = 10.sp) }
+            } else if (wakeRunning) {
+                Text("WAKE ON", color = Color(0xFF2FBF71), fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            }
+        }
+
+        if (activeTab == 1) {
+            Box(Modifier.weight(1f).fillMaxWidth()) { PlanTab() }
+            return@Column
+        }
+        if (activeTab == 2) {
+            Box(Modifier.weight(1f).fillMaxWidth()) { ProgressTab() }
+            return@Column
+        }
+
         PermissionBanners(resumeTick)
 
-        Box(Modifier.fillMaxWidth().height(190.dp), contentAlignment = Alignment.Center) {
-            Orb(orb, Modifier.size(180.dp))
+        Box(Modifier.fillMaxWidth().height(176.dp), contentAlignment = Alignment.Center) {
+            Orb(orb, Modifier.size(168.dp))
         }
         Text(
             when (orb) {
-                OrbState.IDLE -> "STANDING BY"; OrbState.LISTENING -> "LISTENING"
-                OrbState.THINKING -> "THINKING"; OrbState.SPEAKING -> "SPEAKING"
+                OrbState.IDLE -> if (wakeRunning) "WAKE WORD READY" else "STANDING BY"
+                OrbState.LISTENING -> if (liveOn && settings.liveQuotaSaver) (if (gateOpen) "VOICE DETECTED" else "GATE CLOSED · SAVING TOKENS") else "LISTENING"
+                OrbState.THINKING -> "THINKING"
+                OrbState.SPEAKING -> if (liveOn && (settings.liveBargeIn || settings.hfBargeIn)) "SPEAKING · BARGE-IN READY" else "SPEAKING"
             },
-            color = Dim, fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 4.sp,
+            color = if (orb == OrbState.LISTENING && gateOpen) Color(0xFF2FBF71) else Dim,
+            fontFamily = FontFamily.Monospace, fontSize = 11.sp, letterSpacing = 3.sp,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
 

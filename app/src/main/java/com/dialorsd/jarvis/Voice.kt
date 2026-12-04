@@ -53,7 +53,8 @@ object Voice {
      * Speaks [text] and suspends until finished (or failed). Never throws.
      * [groqFirst] (Groq voice mode): English text goes to Groq's Orpheus voice first, then Gemini, then the phone voice.
      */
-    suspend fun speak(context: Context, text: String, allowGemini: Boolean = true, groqFirst: Boolean = false) {
+    suspend fun speak(context: Context, text: String, allowGemini: Boolean = true, groqFirst: Boolean = false,
+                      communicationMode: Boolean = false) {
         var clean = text.replace(Regex("[*_#`]"), "").trim()
         if (clean.isEmpty()) return
         val s = Settings(context)
@@ -63,17 +64,34 @@ object Voice {
         Store.setOrb(OrbState.SPEAKING)
         try {
             if (groqFirst && s.groqTtsOn && s.groqKey.isNotBlank() && !hasCyrillic(clean)) {
-                clean = speakGroq(s, clean, s.groqTtsVoice)
+                clean = speakGroq(s, clean, s.groqTtsVoice, communicationMode)
                 if (clean.isEmpty() || stopped) return
             }
             var done = false
             if (allowGemini && s.voiceMode == VoiceMode.GEMINI && !hasCyrillic(clean) && s.geminiKey.isNotBlank()) {
                 done = runCatching {
-                    val (pcm, rate) = withContext(Dispatchers.IO) { synth(s, s.ttsVoice, s.ttsStyle, clean) }
-                    withContext(Dispatchers.IO) { playPcm(pcm, rate) }
+                    val pieces = if (communicationMode) TtsText.split(clean, 220) else listOf(clean)
+                    if (pieces.size <= 1) {
+                        val (pcm, rate) = withContext(Dispatchers.IO) { synth(s, s.ttsVoice, s.ttsStyle, clean) }
+                        withContext(Dispatchers.IO) { playPcm(pcm, rate, communicationMode) }
+                    } else {
+                        kotlinx.coroutines.coroutineScope {
+                            var nextJob = async(Dispatchers.IO) { synth(s, s.ttsVoice, s.ttsStyle, pieces[0]) }
+                            var ok = true
+                            for (i in pieces.indices) {
+                                if (stopped) break
+                                val (pcm, rate) = nextJob.await()
+                                if (i + 1 < pieces.size && !stopped) {
+                                    nextJob = async(Dispatchers.IO) { synth(s, s.ttsVoice, s.ttsStyle, pieces[i + 1]) }
+                                }
+                                if (!withContext(Dispatchers.IO) { playPcm(pcm, rate, communicationMode) }) { ok = false; break }
+                            }
+                            ok
+                        }
+                    }
                 }.getOrDefault(false)
             }
-            if (!done && !stopped) phoneSpeak(context, clean)
+            if (!done && !stopped) phoneSpeak(context, clean, communicationMode)
         } finally {
             Store.setOrb(OrbState.IDLE)
         }
@@ -108,7 +126,7 @@ object Voice {
      * ("" = all done). Groq's request limit is 200 characters, so a reply is cut into sentences and fetched in parallel
      * while the first one plays; replies needing more than 3 requests go to the next voice (free limit: 10 requests/min).
      */
-    private suspend fun speakGroq(s: Settings, text: String, voice: String): String {
+    private suspend fun speakGroq(s: Settings, text: String, voice: String, communicationMode: Boolean = false): String {
         val chunks = TtsText.split(text)
         if (chunks.isEmpty()) return ""
         if (chunks.size > 3) return text
@@ -129,7 +147,7 @@ object Voice {
                     lastGroqIssue = "Groq voice returned audio this phone cannot read"
                     return chunks.drop(spoken).joinToString(" ")
                 }
-                if (!withContext(Dispatchers.IO) { playPcm(audio.pcm, audio.rate) } && !stopped) {
+                if (!withContext(Dispatchers.IO) { playPcm(audio.pcm, audio.rate, communicationMode) } && !stopped) {
                     lastGroqIssue = "Audio playback failed"
                     return chunks.drop(spoken).joinToString(" ")
                 }
@@ -264,12 +282,13 @@ object Voice {
         (b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8) or
             ((b[i + 2].toInt() and 0xFF) shl 16) or ((b[i + 3].toInt() and 0xFF) shl 24)
 
-    private suspend fun playPcm(pcm: ByteArray, rate: Int): Boolean {
+    private suspend fun playPcm(pcm: ByteArray, rate: Int, communicationMode: Boolean = false): Boolean {
         val minBuf = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (minBuf <= 0) return false
+        val usage = if (communicationMode) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA
         val t = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setUsage(usage)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -307,7 +326,7 @@ object Voice {
 
     // ---------- Android TextToSpeech ----------
 
-    private suspend fun phoneSpeak(context: Context, text: String) {
+    private suspend fun phoneSpeak(context: Context, text: String, communicationMode: Boolean = false) {
         init(context)
         // Wait briefly for the engine to initialise.
         withTimeoutOrNull(4000) { while (!ttsReady) delay(100) }
@@ -315,6 +334,10 @@ object Voice {
         if (!ttsReady) return
         val locale = if (hasCyrillic(text)) Locale.forLanguageTag("uk-UA") else Locale.UK
         runCatching { engine.language = locale }
+        runCatching {
+            val usage = if (communicationMode) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA
+            engine.setAudioAttributes(AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        }
         val id = "u" + System.nanoTime()
         withTimeoutOrNull(120_000) {
             suspendCancellableCoroutine { cont ->

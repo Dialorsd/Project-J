@@ -46,13 +46,15 @@ fun Orb(state: OrbState, modifier: Modifier = Modifier) {
     val inf = rememberInfiniteTransition(label = "orb")
     val t by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "t")
     val pulse by inf.animateFloat(0f, 1f, infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "p")
+    val level by Store.voiceLevel
+    val gateOpen by Store.gateOpen
     Canvas(modifier) {
         if (size.minDimension < 8f) return@Canvas
         val c = Offset(size.width / 2, size.height / 2)
         val r = min(size.width, size.height) / 2 * 0.9f
         val core = when (state) {
             OrbState.IDLE -> 0.30f + 0.02f * pulse
-            OrbState.LISTENING -> 0.34f + 0.06f * pulse
+            OrbState.LISTENING -> 0.32f + 0.04f * pulse + 0.12f * level
             OrbState.THINKING -> 0.30f
             OrbState.SPEAKING -> 0.32f + 0.05f * sin(t * 2 * PI.toFloat() * 8).let { it * it }
         }
@@ -83,9 +85,10 @@ fun Orb(state: OrbState, modifier: Modifier = Modifier) {
                 }
             }
             OrbState.LISTENING -> {
+                val ringColor = if (gateOpen) Color(0xFF2FBF71) else Cyan
                 for (k in 0 until 3) {
                     val p = ((t * 3 + k / 3f) % 1f)
-                    drawCircle(Cyan.copy(alpha = (1f - p) * 0.7f), r * (0.35f + p * 0.45f), c, style = Stroke(3f))
+                    drawCircle(ringColor.copy(alpha = (1f - p) * (0.45f + 0.45f * level)), r * (0.35f + p * (0.38f + 0.14f * level)), c, style = Stroke(3f))
                 }
             }
             OrbState.SPEAKING -> {

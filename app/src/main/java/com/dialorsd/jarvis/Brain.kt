@@ -33,7 +33,7 @@ object Brain {
     // ---------- public API ----------
 
     /** v4: actions whose result goes back to the model for a second pass (they only look things up or ask the PC). */
-    val INFO_TYPES = setOf("notifications_read", "watch_list", "day_summary", "pc_command")
+    val INFO_TYPES = setOf("notifications_read", "watch_list", "day_summary", "pc_command", "plan_get_free_slots", "progress_summary")
 
     /**
      * [image]: optional JPEG sent inline with the user's message (v4). [info]: runs an info action and returns
@@ -41,8 +41,10 @@ object Brain {
      */
     fun chat(s: Settings, history: List<Msg>, userText: String, ctx: ChatContext, image: ByteArray? = null,
              preferGroq: Boolean = false, groqModels: List<String>? = null, info: ((Action) -> String?)? = null): Reply {
-        val turns = history.filter { it.role == "user" || it.role == "jarvis" }.takeLast(Defaults.HISTORY_TURNS * 2)
-            .map { (if (it.role == "user") "user" else "model") to it.text } + ("user" to userText)
+        val maxTurns = if (s.tokenSaver) Defaults.HISTORY_TURNS_SAVER * 2 else Defaults.HISTORY_TURNS * 2
+        val maxChars = if (s.tokenSaver) 280 else 2000
+        val turns = history.filter { it.role == "user" || it.role == "jarvis" }.takeLast(maxTurns)
+            .map { (if (it.role == "user") "user" else "model") to it.text.take(maxChars) } + ("user" to userText)
         val first = parseReply(generate(s, chatPrompt(s, ctx, allowSearch = ctx.webSearch), turns, json = true, image = image, preferGroq = preferGroq, groqModels = groqModels))
         val search = first.actions.firstOrNull { it.type == "search" && it.str("query").isNotBlank() }
         val infos = first.actions.filter { it.type in INFO_TYPES }
@@ -240,6 +242,19 @@ ${notifAction()}- {"type":"watch_add","kind":"site_up|page_contains|page_not_con
   Use it alone, "say" empty; you get the PC's reply.
 - {"type":"day_summary"}: what happened today, what is still running, open items, tomorrow's events and weather
   ("what happened today?", "how was my day?"). Use it alone, "say" empty.
+- {"type":"plan_get_free_slots","date":"YYYY-MM-DD|today|tomorrow","min_minutes":30}: find free time windows on a date
+  by merging Google Calendar and planned blocks. Use it alone, "say" empty, before planning multiple blocks.
+- {"type":"plan_add_block","title":"...","category":"training|study|meeting|habit|other","date":"YYYY-MM-DD|today|tomorrow",
+  "start":"HH:MM","duration_minutes":60,"sync_calendar":true,"remind":true}: schedule a block in the user's plan.
+- {"type":"plan_move_block","match":"title or category","date":"optional YYYY-MM-DD|today|tomorrow","start":"HH:MM","duration_minutes":0}:
+  move an existing planned block to a new time/date.
+- {"type":"plan_set_status","match":"title or category","status":"DONE|PARTIAL|SKIPPED","actual_minutes":0,"metric":"optional note"}:
+  log completion/progress for a planned block.
+- {"type":"goal_add","title":"...","category":"training|study|meeting|habit|other","target_per_week":4,"duration_minutes":60,"preferred_window":"morning|afternoon|evening|any"}:
+  save a recurring weekly goal.
+- {"type":"progress_summary"}: get 7-day progress stats, streaks, category hours and coaching patterns. Use it alone, "say" empty.
+- {"type":"brain_dump","text":"...","tag":"idea|training|study|thought"}: capture a quick voice thought or idea.
+- {"type":"media_control","action":"play|pause|next|prev|vol_up|vol_down|mute"}: control YouTube Music playback.
 If the user attached an image, it is included with his message: look at it and answer about it.
 ${abilityRules()}
 

@@ -36,6 +36,8 @@ object Store {
     val messages = mutableStateListOf<Msg>()
     val timers = mutableStateListOf<TimerItem>()
     val orb = mutableStateOf(OrbState.IDLE)
+    val voiceLevel = mutableStateOf(0f)
+    val gateOpen = mutableStateOf(false)
     val partialSpeech = mutableStateOf("")
     @Volatile var appVisible = false
     private var appCtx: Context? = null
@@ -52,7 +54,15 @@ object Store {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
     }
 
-    fun setOrb(s: OrbState) = onMain { orb.value = s }
+    fun setOrb(s: OrbState) = onMain {
+        orb.value = s
+        if (s != OrbState.LISTENING) { voiceLevel.value = 0f; gateOpen.value = false }
+    }
+
+    fun setVoiceActivity(level: Float, open: Boolean) = onMain {
+        voiceLevel.value = level.coerceIn(0f, 1f)
+        gateOpen.value = open
+    }
 
     /** v4: lets other state holders (watchers...) update Compose state on the main thread. */
     fun runOnMain(block: () -> Unit) = onMain(block)

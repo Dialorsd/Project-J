@@ -110,6 +110,7 @@ object Wrap {
         val w = Watchers.list(ctx)
         sb.append("Active watchers: ").append(if (w.isEmpty()) "none" else w.joinToString("; ") { "${it.label} (${it.kind})" }).append('\n')
         sb.append(Notes.forPrompt(800).ifBlank { "Open notes and list items: none." }).append('\n')
+        sb.append(runCatching { PlannerStore.compactPromptSummary(ctx) }.getOrDefault("")).append('\n')
         val tStart = todayStart + 86_400_000L
         val ev = if (!DeviceCalendar.canRead(ctx)) "calendar not allowed" else
             DeviceCalendar.instances(ctx, tStart, tStart + 86_400_000L).joinToString("; ") {
